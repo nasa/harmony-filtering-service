@@ -1,3 +1,7 @@
+## v0.5.0 - 2026-12-03
+- Externalized filtering configuration retrieval through UMM-Var RelatedURL.
+- Removed runtime dependency on internal filtering config files.
+
 ## v0.4.0 - 2026-10-20
 - Added `add`, `subtract`, `multiply` and `divide` filter rule operators, which combine the target variable with the criteria variable pixel by pixel. This supports corrections such as the SWOT L2 LR SSH crossover correction (`ssh_karin + height_cor_xover`). Rules using these operators do not need `threshold` or `target_value`.
 - Added support for PODAAC's SWOT L2 KaRIn Low Rate SSH collections (`SWOT_L2_LR_SSH_<subcollection>_<version>`).

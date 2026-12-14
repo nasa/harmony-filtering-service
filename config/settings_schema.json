@@ -6,9 +6,6 @@
       "data_dir": {
         "type": "string"
       },
-      "config_path": {
-        "type": "string"
-      },
       "output_dir": {
         "type": "string"
       },
@@ -57,7 +54,6 @@
     },
     "required": [
       "data_dir",
-      "config_path",
       "output_dir",
       "logging",
       "test"

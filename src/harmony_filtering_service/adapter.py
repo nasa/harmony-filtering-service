@@ -1,6 +1,5 @@
 # src/harmony_filtering_service/adapter.py
 import argparse
-import json
 import re
 import shutil
 from pathlib import Path
@@ -16,8 +15,14 @@ from harmony_filtering_service.adapter_utils import (
     load_and_prepare_settings,
 )  # see below
 from harmony_filtering_service.core import process_products
+from harmony_filtering_service.config_utility import (
+    find_filtering_config_url,
+    get_variable_name,
+    load_filtering_config,
+    metadata_from_filtering_config,
+    prepare_filtering_config,
+)
 from harmony_filtering_service.exceptions import FilteringUtilityError
-from harmony_filtering_service.identify import identify_dataset
 
 # ensure ENV=dev if nothing else
 # os.environ.setdefault("ENV", "dev")
@@ -81,26 +86,50 @@ class FilteringAdapter(harmony_service_lib.BaseHarmonyAdapter):  # type: ignore[
         result.assets = {}
 
         # 0) Determine variables that need processing
-        var_list = source.process("variables")
+        variable_objects = list(source.process("variables") or [])
 
-        if var_list:
-            var_list = list(map(lambda var: var.name, var_list))
-            self.logger.info("Processing variables %s", var_list)
-            myvariable = var_list[0]
-            self.logger.info("First variable is %s", myvariable)
-        else:
-            myvariable = "all"
-            self.logger.info(
-                "THIS SHOULD NOT HAPPEN IN IMAGENATOR. Processing all variables."
+        if not variable_objects:
+            raise FilteringUtilityError(
+                "A requested UMM-Var is required because filtering configuration "
+                "is loaded from the variable's FILTERING CONFIGURATION RelatedURL."
             )
 
-        # 1) Identify the product type etc. using the collection short name
-        metadata = identify_dataset(source["shortName"], source["versionId"])
-        instrument = metadata["instrument"]
-        product_type = metadata["product"]
-        self.logger.info(
-            f"Instrument: {instrument}, Product: {product_type}"
-        )
+        variable_names = [get_variable_name(var) for var in variable_objects]
+        self.logger.info("Processing variables %s", variable_names)
+
+        # The current filtering engine processes one requested variable per invocation.
+        # Preserve that behavior while obtaining the configuration from the same
+        # UMM-Var metadata record.
+        selected_variable = variable_objects[0]
+        myvariable = get_variable_name(selected_variable)
+        self.logger.info("First variable is %s", myvariable)
+
+        filtering_config_url = find_filtering_config_url(selected_variable)
+        if filtering_config_url is not None:
+            self.logger.info("Filtering configuration URL: %s", filtering_config_url)
+            external_config = load_filtering_config(filtering_config_url)
+        else:
+            self.logger.info(
+                "Variable '%s' has no FILTERING CONFIGURATION RelatedURL. "
+                "Skipping filtering.",
+                myvariable,
+            )
+            external_config = None
+
+        # 1) Product identity comes from the external filtering configuration.
+        # Runtime collection metadata is used only for generic level/version values.
+        metadata = None
+        if external_config is not None:
+            metadata = metadata_from_filtering_config(
+                external_config,
+                source["shortName"],
+                source["versionId"],
+            )
+            self.logger.info(
+                "Instrument: %s, Product: %s",
+                metadata["instrument"],
+                metadata["product"],
+            )
 
         # 2) Download into the data dir
         base = Path(__file__).parent.parent
@@ -132,12 +161,10 @@ class FilteringAdapter(harmony_service_lib.BaseHarmonyAdapter):  # type: ignore[
         staged_input = data_dir / clean_fname
         shutil.move(local_in, staged_input)
 
-        if product_type != "UNDEFINED":
-            # 3) Load the config.json and retrieve the rules for the product_type
-            cfg = json.loads(
-                (base / "config" / "config.json").read_text(encoding="utf-8")
-            )
-            filtered_cfg = {product_type: cfg.get(product_type)}
+        if external_config is not None:
+            # 3) Use the filtering configuration curated on the requested UMM-Var.
+            # Product identity and filtering rules both come from the external config.
+            filtered_cfg = prepare_filtering_config(external_config)
 
             # 4) Run the filtering rules on the product
             try:
@@ -146,7 +173,7 @@ class FilteringAdapter(harmony_service_lib.BaseHarmonyAdapter):  # type: ignore[
                     filtered_cfg,
                     metadata,
                     clean_fname,
-                    myvariable
+                    myvariable,
                 )
             except FilteringUtilityError as e:
                 self.logger.error(str(e))
@@ -165,7 +192,9 @@ class FilteringAdapter(harmony_service_lib.BaseHarmonyAdapter):  # type: ignore[
             final_file = filtered
         else:
             self.logger.info(
-                f"Unrecognized instrument detected ({instrument}). Skipping filtering."
+                "No filtering configuration curated for variable '%s'. "
+                "Passing input through without filtering.",
+                myvariable,
             )
             final_file = staged_input
 
