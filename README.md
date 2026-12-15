@@ -88,11 +88,23 @@ The **Harmony Filtering Service** is a microservice in the NASA Harmony ecosyste
 
 ### Filter rules
 
-Filter rules for each supported group of collections are defined in `config/config.json`, under
-`<PRODUCT>.filters.pixel_filter`. Rules run in the order they are listed. A rule only runs
-when its `target_var` is the variable requested from Harmony and its `level` is `"all"` or
-matches the granule's processing level. For example, some TEMPO rules only run on L2 products,
-so their `level` is `"2"`.
+Filtering rules are not stored in the service image. For Harmony requests, the service reads the
+requested variable's UMM-Var RelatedURL with type `SERVICE CONFIGURATION` and subtype
+`FILTERING CONFIGURATION`, downloads that JSON document, and applies its `filters.pixel_filter`
+rules. Rules run in the order they are listed. A rule only runs when its `target_var` is the
+variable requested from Harmony and its `level` is `"all"` or matches the granule's processing
+level.
+
+If the requested variable does not contain a curated Filtering Configuration
+RelatedURL, the service passes the input through without filtering.
+There is no internal filtering-config fallback. External filtering JSON is validated before
+processing so malformed metadata or rules fail with a clear `FilteringUtilityError`. Transient
+network failures while retrieving the configuration are retried with exponential backoff and
+jitter. Production RelatedURLs should point to a durable NASA-managed location rather than a
+personal repository.
+
+Rules with `level: "all"` apply to every processing level. Numeric level values such as `"2"`
+or `"3"` apply only to the matching granule level; non-matching rules are skipped and logged.
 
 #### Comparison rules
 

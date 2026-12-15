@@ -1,6 +1,5 @@
 {
   "data_dir": "./data/in_data",
-  "config_path": "config.json",
   "output_dir": "./data/out_data",
   "logging": {
     "log_to_console": false,

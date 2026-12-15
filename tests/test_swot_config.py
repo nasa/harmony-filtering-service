@@ -1,7 +1,8 @@
 """
-Tests for the SWOT_L2_LR_SSH filter rules shipped in config/config.json.
+Tests for representative SWOT_L2_LR_SSH filter rules.
 
-These run process_products with the real configuration against a small file
+Production filtering rules are curated externally in UMM-Var RelatedURLs, so this test
+uses an in-test configuration fixture against a small file
 laid out like a SWOT L2 LR SSH Basic or Expert granule: variables in the root
 group on (num_lines, num_pixels), heights packed as int32 with a scale factor,
 and bit-flag quality variables.
@@ -9,18 +10,17 @@ and bit-flag quality variables.
 
 # pylint: disable=missing-docstring, redefined-outer-name
 
-import json
-import os
-
 import numpy as np
 import pytest
 import xarray as xr
 from netCDF4 import Dataset as ncDataset
 
 from harmony_filtering_service.core import process_products
-from harmony_filtering_service.identify import identify_dataset
+from harmony_filtering_service.config_utility import (
+    metadata_from_filtering_config,
+    prepare_filtering_config,
+)
 
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "config", "config.json")
 PRODUCT = "SWOT_L2_LR_SSH"
 FILENAME = "SWOT_L2_LR_SSH_Basic_040_011_20251019T000000_20251019T005000_PID0_01.nc"
 DIMS = ("num_lines", "num_pixels")
@@ -28,6 +28,36 @@ DIMS = ("num_lines", "num_pixels")
 HEIGHT_FILL = np.int32(2147483647)
 HEIGHT_SCALE = 0.0001
 XOVER_QUAL_FILL = np.uint8(255)
+
+SWOT_EXTERNAL_CONFIG = {
+    "metadata": {
+        "mission": "SWOT",
+        "product": PRODUCT,
+        "config_type": "filtering",
+        "schema_version": "1.0",
+    },
+    "filters": {
+        "pixel_filter": [
+            {"target_var": "ssh_karin", "criteria_var": "ssh_karin_qual", "operator": "not-equal-to", "threshold": "0", "target_value": "nan", "level": "all"},
+            {"target_var": "ssh_karin", "criteria_var": "height_cor_xover_qual", "operator": "not-equal-to", "threshold": "0", "target_value": "nan", "level": "all"},
+            {"target_var": "ssh_karin", "criteria_var": "height_cor_xover", "operator": "add", "level": "all"},
+            {"target_var": "ssha_karin", "criteria_var": "ssha_karin_qual", "operator": "not-equal-to", "threshold": "0", "target_value": "nan", "level": "all"},
+            {"target_var": "ssha_karin", "criteria_var": "height_cor_xover_qual", "operator": "not-equal-to", "threshold": "0", "target_value": "nan", "level": "all"},
+            {"target_var": "ssha_karin", "criteria_var": "height_cor_xover", "operator": "add", "level": "all"},
+        ],
+        "variable_exclusion": {
+            "excluded_variables": [
+                "ssh_karin",
+                "ssha_karin",
+                "ssh_karin_qual",
+                "ssha_karin_qual",
+                "height_cor_xover",
+                "height_cor_xover_qual",
+            ]
+        },
+    },
+}
+
 
 SSH = np.array([[1.0, 2.0, 3.0], [4.0, np.nan, 6.0], [7.0, 8.0, 9.0], [10.0, 11.0, 12.0]])
 SSHA = np.array([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], [0.7, 0.8, np.nan], [1.0, 1.1, 1.2]])
@@ -81,10 +111,7 @@ def swot_granule(tmp_path):
 
 @pytest.fixture
 def swot_config():
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        config = json.load(f)
-    # The adapter only passes the identified product's rules to process_products
-    return {PRODUCT: config[PRODUCT]}
+    return prepare_filtering_config(SWOT_EXTERNAL_CONFIG)
 
 
 def _settings(tmp_path):
@@ -101,19 +128,24 @@ def _settings(tmp_path):
 
 
 def _run(tmp_path, config, variable):
-    metadata = identify_dataset("SWOT_L2_LR_SSH_Basic_D", None)
+    metadata = metadata_from_filtering_config(
+        SWOT_EXTERNAL_CONFIG,
+        "SWOT_L2_LR_SSH_Basic_D",
+        None,
+    )
     process_products(_settings(tmp_path), config, metadata, FILENAME, variable)
     out_path = tmp_path / "out" / FILENAME.replace(".nc", "_filtered.nc")
     assert out_path.exists()
     return xr.open_dataset(out_path)
 
 
-def test_swot_collections_map_to_configured_product():
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        config = json.load(f)
+def test_swot_product_identity_comes_from_external_config():
     for short_name in ("SWOT_L2_LR_SSH_BASIC_D", "SWOT_L2_LR_SSH_Expert_2.0"):
-        assert identify_dataset(short_name, None)["product"] == PRODUCT
-    assert PRODUCT in config
+        metadata = metadata_from_filtering_config(SWOT_EXTERNAL_CONFIG, short_name, None)
+        assert metadata["product"] == PRODUCT
+        assert metadata["instrument"] == "SWOT"
+        assert metadata["level"] == "2"
+    assert PRODUCT in prepare_filtering_config(SWOT_EXTERNAL_CONFIG)
 
 
 @pytest.mark.parametrize(
