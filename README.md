@@ -97,7 +97,14 @@ level.
 
 If the requested variable does not contain a curated Filtering Configuration
 RelatedURL, the service passes the input through without filtering.
-There is no internal filtering-config fallback.
+There is no internal filtering-config fallback. External filtering JSON is validated before
+processing so malformed metadata or rules fail with a clear `FilteringUtilityError`. Transient
+network failures while retrieving the configuration are retried with exponential backoff and
+jitter. Production RelatedURLs should point to a durable NASA-managed location rather than a
+personal repository.
+
+Rules with `level: "all"` apply to every processing level. Numeric level values such as `"2"`
+or `"3"` apply only to the matching granule level; non-matching rules are skipped and logged.
 
 #### Comparison rules
 

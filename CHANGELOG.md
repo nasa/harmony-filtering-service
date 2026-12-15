@@ -1,6 +1,9 @@
 ## v0.5.0 - 2026-12-03
 - Externalized filtering configuration retrieval through UMM-Var RelatedURL.
 - Removed runtime dependency on internal filtering config files.
+- Added validation for external filtering metadata and individual filter rules so malformed rules fail early with readable errors.
+- Added retry with exponential backoff and jitter for transient failures while retrieving external filtering configuration.
+- Documented that production filtering configuration URLs should use a durable NASA-managed location.
 
 ## v0.4.0 - 2026-10-20
 - Added `add`, `subtract`, `multiply` and `divide` filter rule operators, which combine the target variable with the criteria variable pixel by pixel. This supports corrections such as the SWOT L2 LR SSH crossover correction (`ssh_karin + height_cor_xover`). Rules using these operators do not need `threshold` or `target_value`.

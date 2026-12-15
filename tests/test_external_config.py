@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from unittest import mock
+from urllib.error import URLError
 
 import pytest
 
@@ -31,7 +32,16 @@ def _external_config(product="MUR", mission="MUR"):
             "schema_version": "1.0",
         },
         "filters": {
-            "pixel_filter": [{"target_var": "analysed_sst"}],
+            "pixel_filter": [
+                {
+                    "target_var": "analysed_sst",
+                    "criteria_var": "mask",
+                    "operator": "equal-to",
+                    "threshold": "2",
+                    "target_value": "nan",
+                    "level": "all",
+                }
+            ],
             "variable_exclusion": {"excluded_variables": []},
         },
     }
@@ -75,6 +85,22 @@ def test_find_filtering_config_url_from_dict_metadata():
 def test_find_filtering_config_url_missing_returns_none():
     variable = SimpleNamespace(name="product/ozone_profile", relatedUrls=[])
     assert find_filtering_config_url(variable) is None
+
+
+def test_find_filtering_config_url_none_url_raises_clear_error():
+    variable = SimpleNamespace(
+        name="product/ozone_profile",
+        relatedUrls=[
+            SimpleNamespace(
+                url=None,
+                type="SERVICE CONFIGURATION",
+                subtype="FILTERING CONFIGURATION",
+            )
+        ],
+    )
+
+    with pytest.raises(FilteringUtilityError, match="entry without a URL"):
+        find_filtering_config_url(variable)
 
 
 def test_find_filtering_config_url_empty_url_raises_clear_error():
@@ -169,3 +195,95 @@ def test_metadata_level_extraction_supports_hyphenated_short_name():
 
 def test_get_variable_name_supports_dict_metadata():
     assert get_variable_name({"name": "sst"}) == "sst"
+
+
+@pytest.mark.parametrize("missing_field", ["target_var", "criteria_var", "operator", "level"])
+def test_validate_filtering_config_requires_common_rule_fields(missing_field):
+    config = _external_config()
+    del config["filters"]["pixel_filter"][0][missing_field]
+
+    with pytest.raises(FilteringUtilityError, match=missing_field):
+        validate_filtering_config(config)
+
+
+def test_validate_filtering_config_requires_comparison_threshold():
+    config = _external_config()
+    del config["filters"]["pixel_filter"][0]["threshold"]
+
+    with pytest.raises(FilteringUtilityError, match="threshold"):
+        validate_filtering_config(config)
+
+
+def test_validate_filtering_config_requires_comparison_target_value():
+    config = _external_config()
+    del config["filters"]["pixel_filter"][0]["target_value"]
+
+    with pytest.raises(FilteringUtilityError, match="target_value"):
+        validate_filtering_config(config)
+
+
+def test_validate_filtering_config_rejects_invalid_level():
+    config = _external_config()
+    config["filters"]["pixel_filter"][0]["level"] = "L2"
+
+    with pytest.raises(FilteringUtilityError, match="invalid level"):
+        validate_filtering_config(config)
+
+
+def test_validate_filtering_config_accepts_arithmetic_rule_without_threshold():
+    config = _external_config()
+    config["filters"]["pixel_filter"] = [
+        {
+            "target_var": "ssh_karin",
+            "criteria_var": "height_cor_xover",
+            "operator": "add",
+            "level": "all",
+        }
+    ]
+
+    validate_filtering_config(config)
+
+
+def test_validate_filtering_config_rejects_incomplete_and_condition():
+    config = _external_config()
+    rule = config["filters"]["pixel_filter"][0]
+    rule["criteria_var_AND"] = "analysed_sst"
+
+    with pytest.raises(FilteringUtilityError, match="incomplete AND condition"):
+        validate_filtering_config(config)
+
+
+def test_load_filtering_config_retries_transient_network_failure():
+    response = mock.MagicMock()
+    response.__enter__.return_value.read.return_value = json.dumps(
+        _external_config()
+    ).encode("utf-8")
+
+    with (
+        mock.patch(
+            "harmony_filtering_service.config_utility.urlopen",
+            side_effect=[URLError("temporary"), response],
+        ) as mocked_urlopen,
+        mock.patch("harmony_filtering_service.config_utility.time.sleep") as mocked_sleep,
+        mock.patch("harmony_filtering_service.config_utility.random.uniform", return_value=0),
+    ):
+        config = load_filtering_config(CONFIG_URL, max_attempts=2, base_delay=0.01)
+
+    assert config["metadata"]["product"] == "MUR"
+    assert mocked_urlopen.call_count == 2
+    mocked_sleep.assert_called_once_with(0.01)
+
+
+def test_load_filtering_config_raises_after_retry_exhaustion():
+    with (
+        mock.patch(
+            "harmony_filtering_service.config_utility.urlopen",
+            side_effect=URLError("still unavailable"),
+        ) as mocked_urlopen,
+        mock.patch("harmony_filtering_service.config_utility.time.sleep"),
+        mock.patch("harmony_filtering_service.config_utility.random.uniform", return_value=0),
+    ):
+        with pytest.raises(FilteringUtilityError, match="after 3 attempt"):
+            load_filtering_config(CONFIG_URL, max_attempts=3, base_delay=0.01)
+
+    assert mocked_urlopen.call_count == 3
